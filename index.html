@@ -1,0 +1,1213 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Flappy Bird</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #1e1e1e; touch-action: manipulation;
+    -webkit-user-select: none; user-select: none;
+    font-family: Arial, sans-serif;
+  }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #1e1e1e; }
+  canvas { display: block; background: #4ec0ca; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+  #adminOverlay {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.72);
+    z-index: 30; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box;
+  }
+  #adminPanel {
+    width: min(420px, 96vw); max-height: 92vh; overflow: auto;
+    background: #1f2937; color: #f3f4f6; border-radius: 14px; padding: 16px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5); font-size: 14px;
+  }
+  #adminPanel h2 { margin: 0 0 10px 0; font-size: 20px; color: #ffd166; }
+  #adminPanel .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; }
+  #adminPanel label { flex: 1; }
+  #adminPanel input[type="number"], #adminPanel input[type="text"] {
+    width: 110px; padding: 6px 8px; border-radius: 8px; border: 1px solid #555; background: #111827; color: #fff;
+  }
+  #adminPanel input[type="checkbox"] { width: 20px; height: 20px; }
+  #adminPanel .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  #adminPanel button {
+    padding: 9px 12px; border: none; border-radius: 8px; background: #3b82f6; color: #fff; font-weight: bold; cursor: pointer;
+  }
+  #adminPanel button.secondary { background: #6b7280; }
+  #adminPanel button.danger { background: #dc2626; }
+  #adminPanel .small { font-size: 12px; color: #cbd5e1; margin-top: 8px; line-height: 1.35; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="360" height="640"></canvas>
+</div>
+
+<div id="adminOverlay">
+  <div id="adminPanel">
+    <h2>ADMIN MENU (JDK)</h2>
+    <div class="row"><label>Гравитация</label><input id="admGravity" type="number" step="0.01"></div>
+    <div class="row"><label>Сила прыжка (отриц.)</label><input id="admJump" type="number" step="0.1"></div>
+    <div class="row"><label>Скорость труб</label><input id="admSpeed" type="number" step="0.1"></div>
+    <div class="row"><label>Зазор труб</label><input id="admGap" type="number" step="1"></div>
+    <div class="row"><label>Интервал труб (кадры)</label><input id="admInterval" type="number" step="1"></div>
+    <div class="row"><label>Макс. падение</label><input id="admMaxFall" type="number" step="0.1"></div>
+    <div class="row"><label>Очки за трубу</label><input id="admScoreStep" type="number" step="1"></div>
+    <div class="row"><label>Стартовый счет</label><input id="admStartScore" type="number" step="1"></div>
+    <div class="row"><label>Счет босса</label><input id="admBossScore" type="number" step="1"></div>
+    <div class="row"><label>Длительность босса (сек)</label><input id="admBossDuration" type="number" step="1"></div>
+    <div class="row"><label>Скорость снарядов босса</label><input id="admBossProjSpeed" type="number" step="0.1"></div>
+    <div class="row"><label>Интервал атаки босса (кадры)</label><input id="admBossFire" type="number" step="1"></div>
+    <div class="row"><label>God mode (бессмертие)</label><input id="admGod" type="checkbox"></div>
+    <div class="row"><label>Босс включен</label><input id="admBossEnabled" type="checkbox"></div>
+    <div class="row"><label>Открыть все скины</label><input id="admUnlockAll" type="checkbox"></div>
+    <div class="row"><label>Показать хитбоксы</label><input id="admHitboxes" type="checkbox"></div>
+    <div class="row"><label>Задать текущий счет</label><input id="admSetScore" type="number" step="1" placeholder="например 99"></div>
+    <div class="btns">
+      <button id="admApply">Применить</button>
+      <button id="admApplyRun" class="secondary">Применить и в игру</button>
+      <button id="admDefaults" class="secondary">Сброс настроек</button>
+      <button id="admClearSave" class="danger">Сброс прогресса</button>
+      <button id="admClose" class="secondary">Закрыть</button>
+    </div>
+    <div class="small">Секретное меню. Пароль: JDK. Здесь можно менять параметры игры в реальном времени.</div>
+  </div>
+</div>
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width;
+  const H = canvas.height;
+
+  function resize() {
+    const ww = window.innerWidth;
+    const wh = window.innerHeight;
+    const scale = Math.min(ww / W, wh / H);
+    canvas.style.width = Math.floor(W * scale) + 'px';
+    canvas.style.height = Math.floor(H * scale) + 'px';
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Persistent progress
+  const STORE_KEY = 'flappy_jdk_save_v2';
+  const defaultSave = { best: 0, selectedSkin: 'classic', unlocked: { classic: true }, maxLevel: 1 };
+  function loadSave() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (!s || typeof s !== 'object') return { ...defaultSave, unlocked: { classic: true } };
+      return {
+        best: Number(s.best || 0),
+        selectedSkin: s.selectedSkin || 'classic',
+        unlocked: { classic: true, ...(s.unlocked || {}) },
+        maxLevel: Number(s.maxLevel || 1)
+      };
+    } catch { return { ...defaultSave, unlocked: { classic: true } }; }
+  }
+  function persistSave() { localStorage.setItem(STORE_KEY, JSON.stringify(save)); }
+  let save = loadSave();
+
+  // Config / tunables
+  const defaultConfig = () => ({
+    gravity: 0.28,
+    jump: -6.3,
+    pipeSpeed: 1.9,
+    pipeGap: 150,
+    pipeInterval: 110,
+    maxFall: 6.5,
+    scoreStep: 1,
+    startScore: 0,
+    bossScore: 100,
+    bossDuration: 60, // seconds
+    bossProjectileSpeed: 2.4,
+    bossFireInterval: 75,
+    godMode: false,
+    bossEnabled: true,
+    unlockAllSkins: false,
+    showHitboxes: false
+  });
+  let cfg = defaultConfig();
+
+  // Constants
+  const GROUND_H = 100;
+  const PIPE_W = 58;
+  const BIRD_X = 82;
+  const BIRD_R = 13;
+
+  // Skins
+  const SKINS = [
+    { id: 'classic', name: 'Classic', unlockLevel: 1,  colors: { body:'#f4d03f', belly:'#fff3a6', wing:'#f9e57a', beak:'#f39c12', eye:'#222' } },
+    { id: 'blue',    name: 'Blue',    unlockLevel: 2,  colors: { body:'#4da3ff', belly:'#d9efff', wing:'#8ec5ff', beak:'#ffb347', eye:'#1f2937' } },
+    { id: 'green',   name: 'Green',   unlockLevel: 3,  colors: { body:'#66cc66', belly:'#dff7df', wing:'#98e698', beak:'#ffb347', eye:'#1f2937' } },
+    { id: 'red',     name: 'Red',     unlockLevel: 5,  colors: { body:'#ef5350', belly:'#ffd7d7', wing:'#ff8a80', beak:'#ffb74d', eye:'#1f2937' } },
+    { id: 'purple',  name: 'Purple',  unlockLevel: 7,  colors: { body:'#ab47bc', belly:'#f0d7f5', wing:'#ce93d8', beak:'#ffcc80', eye:'#1f2937' } },
+    { id: 'gold',    name: 'Golden',  unlockLevel: 10, colors: { body:'#ffcc00', belly:'#fff2a8', wing:'#ffe680', beak:'#ff8f00', eye:'#3a2a00' } },
+  ];
+  function skinUnlocked(skin) { return !!cfg.unlockAllSkins || !!save.unlocked[skin.id] || save.maxLevel >= skin.unlockLevel; }
+  function ensureUnlocks() {
+    for (const s of SKINS) if (save.maxLevel >= s.unlockLevel) save.unlocked[s.id] = true;
+    if (!skinUnlocked(getSelectedSkin())) save.selectedSkin = 'classic';
+    persistSave();
+  }
+  function getSelectedSkin() { return SKINS.find(s => s.id === save.selectedSkin) || SKINS[0]; }
+  // Game state
+  let state = 'splash'; // splash, menu, playing, over, skins, settings
+  let score = 0;
+  let best = save.best || 0;
+  let frames = 0;
+  let groundX = 0;
+  let flash = 0;
+  let spawnTimer = 0;
+  let pipes = [];
+  let bird = { x: BIRD_X, y: H / 2, vy: 0, rot: 0 };
+  let splashTimer = 0;
+  let secretTaps = 0;
+  let secretTapTimer = 0;
+  let paused = false;
+
+  // Boss
+  let boss = null; // {x,y,vy,hp,phaseTime,...}
+  let bossProjectiles = [];
+  let bossClearedThisRun = false;
+  let bossActive = false;
+  let bossSurviveLeft = 0; // frames
+
+  // Settings (basic user settings)
+  let userSettings = { difficulty: 'normal' };
+  function applyDifficulty(name) {
+    userSettings.difficulty = name;
+    if (name === 'easy') { cfg.gravity = 0.24; cfg.jump = -6.0; cfg.pipeSpeed = 1.6; cfg.pipeGap = 170; cfg.pipeInterval = 125; cfg.maxFall = 5.8; }
+    else if (name === 'normal') { cfg.gravity = 0.28; cfg.jump = -6.3; cfg.pipeSpeed = 1.9; cfg.pipeGap = 150; cfg.pipeInterval = 110; cfg.maxFall = 6.5; }
+    else if (name === 'hard') { cfg.gravity = 0.34; cfg.jump = -6.8; cfg.pipeSpeed = 2.3; cfg.pipeGap = 135; cfg.pipeInterval = 95; cfg.maxFall = 7.5; }
+  }
+
+  function currentLevel() { return Math.floor(score / 10) + 1; }
+  function updateProgress() {
+    const lvl = currentLevel();
+    if (lvl > save.maxLevel) { save.maxLevel = lvl; ensureUnlocks(); persistSave(); }
+    if (score > best) { best = score; save.best = best; persistSave(); }
+  }
+
+  function resetRun() {
+    bird = { x: BIRD_X, y: H / 2 - 20, vy: 0, rot: 0 };
+    pipes = [];
+    groundX = 0;
+    frames = 0;
+    spawnTimer = 0;
+    score = cfg.startScore || 0;
+    flash = 0;
+    boss = null;
+    bossProjectiles = [];
+    bossClearedThisRun = false;
+    bossActive = false;
+    bossSurviveLeft = 0;
+  }
+
+  function spawnPipe() {
+    const minTop = 60;
+    const maxTop = H - GROUND_H - cfg.pipeGap - 60;
+    const top = Math.floor(Math.random() * (maxTop - minTop + 1)) + minTop;
+    pipes.push({ x: W + 10, top: top, passed: false });
+  }
+
+  function startBoss() {
+    bossActive = true;
+    boss = { x: W - 80, y: H / 2 - 100, w: 70, h: 70, dir: 1, fireTimer: 0, bob: 0 };
+    bossProjectiles = [];
+    bossSurviveLeft = Math.floor(cfg.bossDuration * 60);
+    // clear pipes to make boss phase readable
+    pipes = [];
+  }
+
+  function endBoss() {
+    bossActive = false;
+    boss = null;
+    bossProjectiles = [];
+    bossClearedThisRun = true;
+    spawnTimer = 40; // resume pipes soon
+  }
+
+  function die() {
+    if (state === 'over') return;
+    if (cfg.godMode) return;
+    state = 'over';
+    flash = 10;
+    frames = 0;
+    updateProgress();
+  }
+
+  function flap() {
+    if (state === 'playing') {
+      bird.vy = cfg.jump;
+    }
+  }
+
+  function startGame() {
+    resetRun();
+    state = 'playing';
+    paused = false;
+  }
+
+  // Input handling with UI hit areas
+  function getCanvasPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (W / rect.width);
+    const y = (e.clientY - rect.top) * (H / rect.height);
+    return { x, y };
+  }
+
+  function inRect(px, py, x, y, w, h) { return px >= x && px <= x + w && py >= y && py <= y + h; }
+
+  // Button definitions per screen
+  function handleTap(px, py) {
+    if (state === 'splash') { state = 'menu'; return; }
+
+    if (state === 'menu') {
+      // secret area top-left (hidden) - 5 taps
+      if (inRect(px, py, 0, 0, 50, 50)) {
+        secretTaps++;
+        secretTapTimer = 120;
+        if (secretTaps >= 5) { secretTaps = 0; openAdminPrompt(); return; }
+      }
+      if (inRect(px, py, 70, 260, 220, 54)) { startGame(); return; }
+      if (inRect(px, py, 70, 330, 220, 50)) { state = 'skins'; return; }
+      if (inRect(px, py, 70, 395, 220, 50)) { state = 'settings'; return; }
+      return;
+    }
+
+    if (state === 'skins') {
+      // back
+      if (inRect(px, py, 10, 10, 80, 36)) { state = 'menu'; return; }
+      // skin cards
+      const startY = 120;
+      const cardH = 68;
+      for (let i = 0; i < SKINS.length; i++) {
+        const y = startY + i * (cardH + 10);
+        if (inRect(px, py, 30, y, W - 60, cardH)) {
+          const s = SKINS[i];
+          if (skinUnlocked(s)) { save.selectedSkin = s.id; persistSave(); }
+          return;
+        }
+      }
+      return;
+    }
+
+    if (state === 'settings') {
+      if (inRect(px, py, 10, 10, 80, 36)) { state = 'menu'; return; }
+      // difficulty buttons
+      if (inRect(px, py, 30, 160, 90, 42)) { applyDifficulty('easy'); return; }
+      if (inRect(px, py, 135, 160, 90, 42)) { applyDifficulty('normal'); return; }
+      if (inRect(px, py, 240, 160, 90, 42)) { applyDifficulty('hard'); return; }
+      // reset progress
+      if (inRect(px, py, 60, 290, 240, 44)) {
+        if (confirm('Сбросить прогресс (рекорд, скины, уровни)?')) {
+          save = { best: 0, selectedSkin: 'classic', unlocked: { classic: true }, maxLevel: 1 };
+          best = 0; persistSave();
+        }
+        return;
+      }
+      // show info / credits no-op
+      return;
+    }
+
+    if (state === 'playing') {
+      // Pause button (top-right)
+      if (inRect(px, py, W - 52, 8, 44, 44)) {
+        paused = !paused;
+        return;
+      }
+
+      // Pause menu buttons
+      if (paused) {
+        if (inRect(px, py, 75, 290, 210, 48)) { paused = false; return; } // continue
+        if (inRect(px, py, 75, 350, 210, 48)) { resetRun(); state = 'menu'; paused = false; return; } // exit to menu
+        return; // ignore taps while paused (no flap)
+      }
+
+      flap();
+      return;
+    }
+
+    if (state === 'over') {
+      if (inRect(px, py, 75, 430, 210, 46)) { resetRun(); state = 'menu'; paused = false; return; }
+      if (frames > 20) { resetRun(); state = 'menu'; paused = false; }
+      return;
+    }
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (adminOverlay.style.display === 'flex') return;
+    e.preventDefault();
+    const p = getCanvasPos(e);
+    handleTap(p.x, p.y);
+  });
+  window.addEventListener('keydown', (e) => {
+    if (adminOverlay.style.display === 'flex') return;
+    if (e.code === 'Space' || e.code === 'ArrowUp') {
+      e.preventDefault();
+      if (state === 'playing') {
+        if (paused) paused = false;
+        else flap();
+      }
+      else if (state === 'menu') startGame();
+      else if (state === 'over' && frames > 20) { resetRun(); state = 'menu'; paused = false; }
+      else if (state === 'splash') state = 'menu';
+    }
+    if (e.code === 'Escape' && state === 'playing') {
+      e.preventDefault();
+      paused = !paused;
+    }
+  });
+  // Collision helpers
+  function circleRect(cx, cy, cr, rx, ry, rw, rh) {
+    const nx = Math.max(rx, Math.min(cx, rx + rw));
+    const ny = Math.max(ry, Math.min(cy, ry + rh));
+    const dx = cx - nx;
+    const dy = cy - ny;
+    return dx * dx + dy * dy < cr * cr;
+  }
+  function circleCircle(ax, ay, ar, bx, by, br) {
+    const dx = ax - bx, dy = ay - by;
+    const rr = ar + br;
+    return dx*dx + dy*dy <= rr*rr;
+  }
+
+  function update(dt) {
+    frames++;
+    if (secretTapTimer > 0) { secretTapTimer--; if (secretTapTimer === 0) secretTaps = 0; }
+    groundX = (groundX - cfg.pipeSpeed * dt * (state === 'playing' ? 1 : 0.4)) % 24;
+    if (groundX > 0) groundX -= 24;
+
+    if (state === 'splash') {
+      splashTimer += dt;
+      if (splashTimer > 180) state = 'menu'; // ~3s
+      return;
+    }
+
+    if (state === 'menu' || state === 'skins' || state === 'settings') {
+      // idle bob
+      bird.y = (H / 2 - 10) + Math.sin(frames * 0.06) * 5;
+      bird.rot = 0;
+      bird.vy = 0;
+      return;
+    }
+
+    if (state === 'playing') {
+      bird.vy += cfg.gravity * dt;
+      if (bird.vy > cfg.maxFall) bird.vy = cfg.maxFall;
+      bird.y += bird.vy * dt;
+      bird.rot = Math.max(-0.45, Math.min(1.1, bird.vy / 9));
+
+      // Boss trigger
+      if (cfg.bossEnabled && !bossActive && !bossClearedThisRun && score >= cfg.bossScore) {
+        startBoss();
+      }
+
+      if (bossActive && boss) {
+        boss.bob += 0.04 * dt;
+        boss.y += Math.sin(boss.bob) * 1.2 * dt;
+        boss.y = Math.max(40, Math.min(H - GROUND_H - boss.h - 40, boss.y));
+        boss.fireTimer += dt;
+        if (boss.fireTimer >= cfg.bossFireInterval) {
+          boss.fireTimer = 0;
+          // shoot projectile toward bird
+          const startX = boss.x - 10;
+          const startY = boss.y + boss.h / 2;
+          const dx = (bird.x - 20) - startX;
+          const dy = bird.y - startY;
+          const len = Math.max(1, Math.hypot(dx, dy));
+          const sp = cfg.bossProjectileSpeed;
+          bossProjectiles.push({ x: startX, y: startY, vx: dx / len * sp, vy: dy / len * sp, r: 9 });
+        }
+        // update projectiles
+        for (let i = bossProjectiles.length - 1; i >= 0; i--) {
+          const p = bossProjectiles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          if (p.x < -30 || p.x > W + 30 || p.y < -30 || p.y > H + 30) {
+            bossProjectiles.splice(i, 1);
+            continue;
+          }
+          if (circleCircle(bird.x, bird.y, BIRD_R, p.x, p.y, p.r)) {
+            bossProjectiles.splice(i, 1);
+            die();
+          }
+        }
+        bossSurviveLeft -= dt;
+        if (bossSurviveLeft <= 0) {
+          endBoss();
+        }
+      } else {
+        // Normal pipes
+        spawnTimer += dt;
+        if (spawnTimer >= cfg.pipeInterval) {
+          spawnPipe();
+          spawnTimer = 0;
+        }
+        for (let i = pipes.length - 1; i >= 0; i--) {
+          const p = pipes[i];
+          p.x -= cfg.pipeSpeed * dt;
+          if (!p.passed && p.x + PIPE_W < bird.x) {
+            p.passed = true;
+            score += (cfg.scoreStep || 1);
+            updateProgress();
+          }
+          if (p.x + PIPE_W < -10) pipes.splice(i, 1);
+        }
+        // pipe collisions
+        for (const p of pipes) {
+          const topH = p.top;
+          const botY = p.top + cfg.pipeGap;
+          const botH = H - GROUND_H - botY;
+          if (circleRect(bird.x, bird.y, BIRD_R, p.x, 0, PIPE_W, topH) ||
+              circleRect(bird.x, bird.y, BIRD_R, p.x, botY, PIPE_W, botH)) {
+            die();
+          }
+        }
+      }
+
+      // ground / ceiling
+      if (bird.y + BIRD_R >= H - GROUND_H) {
+        bird.y = H - GROUND_H - BIRD_R;
+        die();
+      }
+      if (bird.y - BIRD_R <= 0) {
+        bird.y = BIRD_R;
+        bird.vy = 0;
+      }
+
+      // touch boss body
+      if (bossActive && boss) {
+        if (circleRect(bird.x, bird.y, BIRD_R, boss.x, boss.y, boss.w, boss.h)) {
+          die();
+        }
+      }
+    }
+
+    if (state === 'over') {
+      bird.vy += cfg.gravity * dt;
+      if (bird.vy > cfg.maxFall) bird.vy = cfg.maxFall;
+      bird.y += bird.vy * dt;
+      bird.rot = Math.min(1.4, bird.rot + 0.05 * dt);
+      if (bird.y + BIRD_R >= H - GROUND_H) {
+        bird.y = H - GROUND_H - BIRD_R;
+        bird.vy = 0;
+      }
+      if (flash > 0) flash -= dt;
+      // keep boss projectiles frozen
+    }
+  }
+  // ---------- Admin menu ----------
+  const adminOverlay = document.getElementById('adminOverlay');
+  const adminInputs = {
+    gravity: document.getElementById('admGravity'),
+    jump: document.getElementById('admJump'),
+    speed: document.getElementById('admSpeed'),
+    gap: document.getElementById('admGap'),
+    interval: document.getElementById('admInterval'),
+    maxFall: document.getElementById('admMaxFall'),
+    scoreStep: document.getElementById('admScoreStep'),
+    startScore: document.getElementById('admStartScore'),
+    bossScore: document.getElementById('admBossScore'),
+    bossDuration: document.getElementById('admBossDuration'),
+    bossProjSpeed: document.getElementById('admBossProjSpeed'),
+    bossFire: document.getElementById('admBossFire'),
+    god: document.getElementById('admGod'),
+    bossEnabled: document.getElementById('admBossEnabled'),
+    unlockAll: document.getElementById('admUnlockAll'),
+    hitboxes: document.getElementById('admHitboxes'),
+    setScore: document.getElementById('admSetScore')
+  };
+
+  function syncAdminUI() {
+    adminInputs.gravity.value = cfg.gravity;
+    adminInputs.jump.value = cfg.jump;
+    adminInputs.speed.value = cfg.pipeSpeed;
+    adminInputs.gap.value = cfg.pipeGap;
+    adminInputs.interval.value = cfg.pipeInterval;
+    adminInputs.maxFall.value = cfg.maxFall;
+    adminInputs.scoreStep.value = cfg.scoreStep;
+    adminInputs.startScore.value = cfg.startScore;
+    adminInputs.bossScore.value = cfg.bossScore;
+    adminInputs.bossDuration.value = cfg.bossDuration;
+    adminInputs.bossProjSpeed.value = cfg.bossProjectileSpeed;
+    adminInputs.bossFire.value = cfg.bossFireInterval;
+    adminInputs.god.checked = !!cfg.godMode;
+    adminInputs.bossEnabled.checked = !!cfg.bossEnabled;
+    adminInputs.unlockAll.checked = !!cfg.unlockAllSkins;
+    adminInputs.hitboxes.checked = !!cfg.showHitboxes;
+  }
+
+  function readAdminUI() {
+    const n = (el, def) => { const v = parseFloat(el.value); return Number.isFinite(v) ? v : def; };
+    cfg.gravity = n(adminInputs.gravity, cfg.gravity);
+    cfg.jump = n(adminInputs.jump, cfg.jump);
+    cfg.pipeSpeed = n(adminInputs.speed, cfg.pipeSpeed);
+    cfg.pipeGap = n(adminInputs.gap, cfg.pipeGap);
+    cfg.pipeInterval = n(adminInputs.interval, cfg.pipeInterval);
+    cfg.maxFall = n(adminInputs.maxFall, cfg.maxFall);
+    cfg.scoreStep = Math.max(1, Math.floor(n(adminInputs.scoreStep, cfg.scoreStep)));
+    cfg.startScore = Math.max(0, Math.floor(n(adminInputs.startScore, cfg.startScore)));
+    cfg.bossScore = Math.max(1, Math.floor(n(adminInputs.bossScore, cfg.bossScore)));
+    cfg.bossDuration = Math.max(5, Math.floor(n(adminInputs.bossDuration, cfg.bossDuration)));
+    cfg.bossProjectileSpeed = n(adminInputs.bossProjSpeed, cfg.bossProjectileSpeed);
+    cfg.bossFireInterval = Math.max(10, Math.floor(n(adminInputs.bossFire, cfg.bossFireInterval)));
+    cfg.godMode = !!adminInputs.god.checked;
+    cfg.bossEnabled = !!adminInputs.bossEnabled.checked;
+    cfg.unlockAllSkins = !!adminInputs.unlockAll.checked;
+    cfg.showHitboxes = !!adminInputs.hitboxes.checked;
+    const setScoreVal = adminInputs.setScore.value.trim();
+    if (setScoreVal !== '') {
+      const sv = parseInt(setScoreVal, 10);
+      if (Number.isFinite(sv) && sv >= 0) { score = sv; updateProgress(); }
+    }
+    ensureUnlocks();
+  }
+
+  function openAdminPrompt() {
+    const p = prompt('Введите пароль администратора:');
+    if (p === null) return;
+    if (p === 'JDK') {
+      syncAdminUI();
+      adminOverlay.style.display = 'flex';
+    } else {
+      alert('Неверный пароль');
+    }
+  }
+
+  document.getElementById('admApply').addEventListener('click', () => { readAdminUI(); syncAdminUI(); alert('Применено'); });
+  document.getElementById('admApplyRun').addEventListener('click', () => { readAdminUI(); adminOverlay.style.display = 'none'; if (state !== 'playing') startGame(); });
+  document.getElementById('admDefaults').addEventListener('click', () => { cfg = defaultConfig(); syncAdminUI(); alert('Настройки сброшены'); });
+  document.getElementById('admClearSave').addEventListener('click', () => {
+    if (confirm('Сбросить весь прогресс?')) {
+      save = { best: 0, selectedSkin: 'classic', unlocked: { classic: true }, maxLevel: 1 };
+      best = 0; persistSave(); ensureUnlocks(); syncAdminUI(); alert('Прогресс сброшен');
+    }
+  });
+  document.getElementById('admClose').addEventListener('click', () => { adminOverlay.style.display = 'none'; });
+  adminOverlay.addEventListener('click', (e) => { if (e.target === adminOverlay) adminOverlay.style.display = 'none'; });
+  // ---------- Drawing ----------
+  function drawBackground() {
+    const grad = ctx.createLinearGradient(0, 0, 0, H - GROUND_H);
+    grad.addColorStop(0, '#4ec0ca');
+    grad.addColorStop(1, '#c9f0f5');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H - GROUND_H);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    drawCloud(50, 100, 1);
+    drawCloud(200, 70, 0.8);
+    drawCloud(300, 130, 0.7);
+
+    ctx.fillStyle = '#a3d9a5';
+    ctx.beginPath();
+    ctx.moveTo(0, H - GROUND_H);
+    ctx.quadraticCurveTo(70, H - GROUND_H - 55, 130, H - GROUND_H - 20);
+    ctx.quadraticCurveTo(200, H - GROUND_H - 65, 270, H - GROUND_H - 18);
+    ctx.quadraticCurveTo(320, H - GROUND_H - 45, 360, H - GROUND_H - 28);
+    ctx.lineTo(W, H - GROUND_H);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#7ecb82';
+    for (let i = 0; i < 7; i++) {
+      const bx = i * 65 - 10;
+      ctx.beginPath();
+      ctx.ellipse(bx, H - GROUND_H, 30, 15, 0, Math.PI, 0);
+      ctx.fill();
+    }
+  }
+
+  function drawCloud(x, y, s) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 22, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(18, 2, 18, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(-18, 4, 16, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPipe(p) {
+    const x = Math.round(p.x);
+    const topH = p.top;
+    const botY = p.top + cfg.pipeGap;
+    const botH = H - GROUND_H - botY;
+    drawPipeSegment(x, 0, PIPE_W, topH, true);
+    drawPipeSegment(x, botY, PIPE_W, botH, false);
+  }
+
+  function drawPipeSegment(x, y, w, h, isTop) {
+    if (h <= 0) return;
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, '#5a9e2f');
+    g.addColorStop(0.2, '#73bf2e');
+    g.addColorStop(0.5, '#8fdc3a');
+    g.addColorStop(0.8, '#6ab82d');
+    g.addColorStop(1, '#4f8f27');
+    ctx.fillStyle = g;
+    ctx.fillRect(x + 2, y, w - 4, h);
+    ctx.strokeStyle = '#3f6f1f';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 2, y, w - 4, h);
+
+    const capH = 24;
+    const capY = isTop ? (y + h - capH) : y;
+    const capX = x - 2;
+    const capW = w + 4;
+    const cg = ctx.createLinearGradient(capX, 0, capX + capW, 0);
+    cg.addColorStop(0, '#5a9e2f');
+    cg.addColorStop(0.2, '#7bd437');
+    cg.addColorStop(0.5, '#9bea46');
+    cg.addColorStop(0.8, '#6fc12f');
+    cg.addColorStop(1, '#4f8f27');
+    ctx.fillStyle = cg;
+    ctx.fillRect(capX, capY, capW, capH);
+    ctx.strokeStyle = '#3f6f1f';
+    ctx.strokeRect(capX, capY, capW, capH);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+    ctx.fillRect(x + 6, isTop ? y + 2 : capY + capH + 2, 5, Math.max(0, h - capH - 4));
+  }
+
+  function drawGround() {
+    const y = H - GROUND_H;
+    ctx.fillStyle = '#ded895';
+    ctx.fillRect(0, y, W, GROUND_H);
+    ctx.fillStyle = '#5dbb3a';
+    ctx.fillRect(0, y, W, 14);
+    ctx.strokeStyle = '#4a9a2e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, y + 14);
+    ctx.lineTo(W, y + 14);
+    ctx.stroke();
+    ctx.fillStyle = '#d6c97a';
+    for (let i = -1; i < W / 24 + 2; i++) {
+      const px = i * 24 + groundX;
+      ctx.beginPath();
+      ctx.moveTo(px, y + 18);
+      ctx.lineTo(px + 12, y + 18);
+      ctx.lineTo(px + 2, y + GROUND_H);
+      ctx.lineTo(px - 10, y + GROUND_H);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  function drawBird() {
+    const skin = getSelectedSkin().colors;
+    ctx.save();
+    ctx.translate(bird.x, bird.y);
+    ctx.rotate(bird.rot);
+
+    ctx.fillStyle = skin.body;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 16, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = skin.belly;
+    ctx.beginPath();
+    ctx.ellipse(-2, 4, 9, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const wingY = Math.sin(frames * 0.25) * 3;
+    ctx.fillStyle = skin.wing;
+    ctx.beginPath();
+    ctx.ellipse(-4, 2 + wingY * 0.3, 8, 5, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(7, -4, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#555';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = skin.eye;
+    ctx.beginPath();
+    ctx.arc(9, -3, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = skin.beak;
+    ctx.beginPath();
+    ctx.moveTo(12, -1);
+    ctx.lineTo(22, 2);
+    ctx.lineTo(12, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.restore();
+
+    if (cfg.showHitboxes) {
+      ctx.strokeStyle = 'red';
+      ctx.beginPath(); ctx.arc(bird.x, bird.y, BIRD_R, 0, Math.PI*2); ctx.stroke();
+    }
+  }
+  function drawBoss() {
+    if (!boss) return;
+    // body
+    ctx.save();
+    ctx.translate(boss.x + boss.w/2, boss.y + boss.h/2);
+    const pulse = 1 + Math.sin(frames * 0.1) * 0.03;
+    ctx.scale(pulse, pulse);
+    ctx.fillStyle = '#7b1e1e';
+    roundRect(-boss.w/2, -boss.h/2, boss.w, boss.h, 12, true, false);
+    ctx.strokeStyle = '#2b0b0b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-boss.w/2, -boss.h/2, boss.w, boss.h);
+    // eyes
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(-14, -8, 8, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(14, -8, 8, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ff2d2d';
+    ctx.beginPath(); ctx.arc(-12, -8, 3, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(16, -8, 3, 0, Math.PI*2); ctx.fill();
+    // brows
+    ctx.strokeStyle = '#1a0000';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-24,-20); ctx.lineTo(-4,-12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(4,-12); ctx.lineTo(24,-20); ctx.stroke();
+    // mouth
+    ctx.fillStyle = '#2a0000';
+    ctx.fillRect(-18, 10, 36, 14);
+    ctx.fillStyle = '#fff';
+    for (let i=0;i<5;i++) ctx.fillRect(-16 + i*7, 10, 4, 5);
+    ctx.restore();
+
+    // label
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3;
+    ctx.font = 'bold 16px Arial';
+    ctx.textAlign = 'center';
+    ctx.strokeText('BOSS', boss.x + boss.w/2, boss.y - 10);
+    ctx.fillText('BOSS', boss.x + boss.w/2, boss.y - 10);
+
+    if (cfg.showHitboxes) {
+      ctx.strokeStyle = 'red';
+      ctx.strokeRect(boss.x, boss.y, boss.w, boss.h);
+    }
+  }
+
+  function drawBossProjectiles() {
+    for (const p of bossProjectiles) {
+      ctx.fillStyle = '#ff5722';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+      ctx.fill();
+      ctx.strokeStyle = '#7a1b00';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffd2c2';
+      ctx.beginPath(); ctx.arc(p.x - 2, p.y - 2, p.r * 0.35, 0, Math.PI*2); ctx.fill();
+      if (cfg.showHitboxes) {
+        ctx.strokeStyle = 'red';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI*2); ctx.stroke();
+      }
+    }
+  }
+
+  function drawHUD() {
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 4;
+    ctx.font = 'bold 38px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.strokeText(String(score), W / 2, 18);
+    ctx.fillText(String(score), W / 2, 18);
+
+    ctx.font = 'bold 14px Arial';
+    ctx.lineWidth = 2;
+    ctx.textAlign = 'left';
+    ctx.strokeText('LVL ' + currentLevel(), 10, 10);
+    ctx.fillText('LVL ' + currentLevel(), 10, 10);
+
+    ctx.textAlign = 'right';
+    ctx.strokeText('BEST ' + best, W - 58, 10);
+    ctx.fillText('BEST ' + best, W - 58, 10);
+
+    // Pause button
+    if (state === 'playing') {
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      roundRect(W - 52, 8, 44, 44, 10, true, false);
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(W - 52, 8, 44, 44);
+      ctx.fillStyle = '#fff';
+      if (!paused) {
+        ctx.fillRect(W - 39, 18, 6, 24);
+        ctx.fillRect(W - 27, 18, 6, 24);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(W - 38, 18);
+        ctx.lineTo(W - 20, 30);
+        ctx.lineTo(W - 38, 42);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    if (bossActive) {
+      const sec = Math.max(0, Math.ceil(bossSurviveLeft / 60));
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffe082';
+      ctx.font = 'bold 18px Arial';
+      ctx.lineWidth = 3;
+      ctx.strokeText('BOSS: выживи ' + sec + 'с', W / 2, 64);
+      ctx.fillText('BOSS: выживи ' + sec + 'с', W / 2, 64);
+    }
+  }
+
+  function drawButton(x, y, w, h, label, color='#f4c542', textColor='#5a3b00') {
+    ctx.fillStyle = color;
+    roundRect(x, y, w, h, 10, true, false);
+    ctx.strokeStyle = '#8a5a00';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = textColor;
+    ctx.font = 'bold 20px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+  }
+  function drawSplash() {
+    drawBackground();
+    drawGround();
+    drawBird();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#2f2f2f';
+    ctx.lineWidth = 6;
+    ctx.font = 'bold 42px Arial';
+    ctx.strokeText('FLAPPY BIRD', W/2, 170);
+    ctx.fillStyle = '#ffe066';
+    ctx.fillText('FLAPPY BIRD', W/2, 170);
+
+    ctx.lineWidth = 3;
+    ctx.font = 'bold 20px Arial';
+    ctx.fillStyle = '#fff';
+    ctx.strokeText('Разработчик: JDK', W/2, 240);
+    ctx.fillText('Разработчик: JDK', W/2, 240);
+
+    ctx.font = '16px Arial';
+    ctx.lineWidth = 2;
+    ctx.strokeText('Загрузка...', W/2, 290);
+    ctx.fillText('Загрузка...', W/2, 290);
+
+    // progress bar
+    const pw = 240, ph = 14, px = (W-pw)/2, py = 320;
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    roundRect(px, py, pw, ph, 7, true, false);
+    const t = Math.min(1, splashTimer / 150);
+    ctx.fillStyle = '#7CFC00';
+    roundRect(px, py, pw * t, ph, 7, true, false);
+  }
+
+  function drawMenu() {
+    drawBackground();
+    drawGround();
+    // decorative bird
+    ctx.save();
+    const oldY = bird.y; const oldRot = bird.rot;
+    bird.y = 180 + Math.sin(frames*0.06)*6; bird.rot = 0;
+    drawBird();
+    bird.y = oldY; bird.rot = oldRot;
+    ctx.restore();
+
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 6;
+    ctx.font = 'bold 42px Arial';
+    ctx.strokeStyle = '#2f2f2f';
+    ctx.strokeText('FLAPPY BIRD', W/2, 90);
+    ctx.fillStyle = '#ffe066';
+    ctx.fillText('FLAPPY BIRD', W/2, 90);
+
+    ctx.lineWidth = 3;
+    ctx.font = 'bold 16px Arial';
+    ctx.fillStyle = '#fff';
+    ctx.strokeText('Разработчик: JDK', W/2, 130);
+    ctx.fillText('Разработчик: JDK', W/2, 130);
+
+    drawButton(70, 260, 220, 54, 'ИГРАТЬ', '#7ed957', '#1f4d12');
+    drawButton(70, 330, 220, 50, 'СКИНЫ', '#ffd166', '#6a4300');
+    drawButton(70, 395, 220, 50, 'НАСТРОЙКИ', '#8ecae6', '#0d3b52');
+
+    ctx.font = '14px Arial';
+    ctx.fillStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.strokeText('Рекорд: ' + best + '   Уровень: ' + save.maxLevel, W/2, 470);
+    ctx.fillText('Рекорд: ' + best + '   Уровень: ' + save.maxLevel, W/2, 470);
+
+    ctx.font = '12px Arial';
+    ctx.strokeText('Тапни по кнопке, чтобы выбрать', W/2, 500);
+    ctx.fillText('Тапни по кнопке, чтобы выбрать', W/2, 500);
+  }
+
+  function drawSkins() {
+    drawBackground();
+    drawGround();
+
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 5;
+    ctx.font = 'bold 34px Arial';
+    ctx.strokeStyle = '#2f2f2f';
+    ctx.strokeText('СКИНЫ', W/2, 55);
+    ctx.fillStyle = '#ffe066';
+    ctx.fillText('СКИНЫ', W/2, 55);
+
+    // back
+    drawButton(10, 10, 80, 36, 'Назад', '#ddd', '#333');
+
+    const startY = 120;
+    const cardH = 68;
+    for (let i = 0; i < SKINS.length; i++) {
+      const s = SKINS[i];
+      const y = startY + i * (cardH + 10);
+      const unlocked = skinUnlocked(s);
+      const selected = save.selectedSkin === s.id;
+      ctx.fillStyle = selected ? '#fff3b0' : '#f7f1d0';
+      roundRect(30, y, W - 60, cardH, 12, true, false);
+      ctx.strokeStyle = selected ? '#d48c00' : '#8b6b2f';
+      ctx.lineWidth = selected ? 3 : 2;
+      ctx.stroke();
+
+      // bird preview
+      ctx.save();
+      ctx.translate(70, y + cardH/2 + 2);
+      ctx.fillStyle = s.colors.body;
+      ctx.beginPath(); ctx.ellipse(0,0,16,12,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = s.colors.belly;
+      ctx.beginPath(); ctx.ellipse(-2,4,9,6,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = s.colors.wing;
+      ctx.beginPath(); ctx.ellipse(-4,2,8,5,-0.2,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(7,-4,5,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = s.colors.eye; ctx.beginPath(); ctx.arc(9,-3,2,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = s.colors.beak; ctx.beginPath(); ctx.moveTo(12,-1); ctx.lineTo(22,2); ctx.lineTo(12,6); ctx.closePath(); ctx.fill();
+      ctx.restore();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#333';
+      ctx.font = 'bold 20px Arial';
+      ctx.fillText(s.name, 110, y + 28);
+      ctx.font = '14px Arial';
+      if (unlocked) {
+        ctx.fillStyle = selected ? '#2e7d32' : '#4a7a2a';
+        ctx.fillText(selected ? 'Выбран' : 'Открыт (тапни, чтобы выбрать)', 110, y + 50);
+      } else {
+        ctx.fillStyle = '#a04444';
+        ctx.fillText('Закрыт: нужен уровень ' + s.unlockLevel, 110, y + 50);
+      }
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.font = '13px Arial';
+    ctx.strokeText('Скины открываются по уровню (уровень = очки / 10 + 1)', W/2, H - GROUND_H - 20);
+    ctx.fillText('Скины открываются по уровню (уровень = очки / 10 + 1)', W/2, H - GROUND_H - 20);
+  }
+  function drawSettings() {
+    drawBackground();
+    drawGround();
+
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 5;
+    ctx.font = 'bold 34px Arial';
+    ctx.strokeStyle = '#2f2f2f';
+    ctx.strokeText('НАСТРОЙКИ', W/2, 70);
+    ctx.fillStyle = '#ffe066';
+    ctx.fillText('НАСТРОЙКИ', W/2, 70);
+
+    drawButton(10, 10, 80, 36, 'Назад', '#ddd', '#333');
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 2;
+    ctx.font = 'bold 18px Arial';
+    ctx.strokeText('Сложность:', 30, 140);
+    ctx.fillText('Сложность:', 30, 140);
+
+    const sel = userSettings.difficulty;
+    drawButton(30, 160, 90, 42, 'Легко', sel==='easy' ? '#7ed957' : '#f4c542', sel==='easy' ? '#1f4d12' : '#5a3b00');
+    drawButton(135, 160, 90, 42, 'Норма', sel==='normal' ? '#7ed957' : '#f4c542', sel==='normal' ? '#1f4d12' : '#5a3b00');
+    drawButton(240, 160, 90, 42, 'Сложно', sel==='hard' ? '#7ed957' : '#f4c542', sel==='hard' ? '#1f4d12' : '#5a3b00');
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#fff';
+    ctx.font = '16px Arial';
+    const lines = [
+      'Управление: тап по экрану = прыжок',
+      'Уровень = (очки / 10) + 1',
+      'Новые скины открываются по уровням',
+      'На 100 очках появляется босс',
+      'Выживи 1 минуту — босс уйдёт'
+    ];
+    let yy = 240;
+    for (const line of lines) {
+      ctx.lineWidth = 2;
+      ctx.strokeText(line, 30, yy);
+      ctx.fillText(line, 30, yy);
+      yy += 28;
+    }
+
+    drawButton(60, 390, 240, 44, 'Сбросить прогресс', '#f28b82', '#5a1111');
+
+    ctx.textAlign = 'center';
+    ctx.font = '14px Arial';
+    ctx.fillStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.strokeText('Разработчик: JDK', W/2, H - GROUND_H - 20);
+    ctx.fillText('Разработчик: JDK', W/2, H - GROUND_H - 20);
+  }
+
+  function drawOver() {
+    // dim
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(0, 0, W, H - GROUND_H);
+
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 6;
+    ctx.font = 'bold 44px Arial';
+    ctx.strokeStyle = '#333';
+    ctx.strokeText('GAME OVER', W/2, 140);
+    ctx.fillStyle = '#ff6b6b';
+    ctx.fillText('GAME OVER', W/2, 140);
+
+    const pw = 240, ph = 140, px = (W - pw) / 2, py = 200;
+    ctx.fillStyle = '#f3e5ab';
+    roundRect(px, py, pw, ph, 12, true, false);
+    ctx.strokeStyle = '#8b6b2f';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#c75b39';
+    ctx.font = 'bold 16px Arial';
+    ctx.fillText('SCORE', px + 20, py + 30);
+    ctx.fillText('BEST', px + 20, py + 75);
+    ctx.fillText('LEVEL', px + 20, py + 115);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#333';
+    ctx.font = 'bold 28px Arial';
+    ctx.fillText(String(score), px + pw - 20, py + 30);
+    ctx.fillText(String(best), px + pw - 20, py + 75);
+    ctx.font = 'bold 24px Arial';
+    ctx.fillText(String(currentLevel()), px + pw - 20, py + 115);
+
+    // medal
+    if (score >= 10) {
+      const medalColor = score >= 100 ? '#ffd700' : score >= 40 ? '#ffb300' : score >= 20 ? '#c0c0c0' : '#cd7f32';
+      ctx.beginPath();
+      ctx.arc(px + pw / 2, py + 72, 20, 0, Math.PI * 2);
+      ctx.fillStyle = medalColor;
+      ctx.fill();
+      ctx.strokeStyle = '#8b6b2f';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    drawButton(75, 430, 210, 46, 'В ГЛАВНОЕ МЕНЮ', '#ffd166', '#6a4300');
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.font = '14px Arial';
+    ctx.strokeText('или тапни по экрану', W/2, 500);
+    ctx.fillText('или тапни по экрану', W/2, 500);
+  }
+
+  function roundRect(x, y, w, h, r, fill, stroke) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    if (fill) ctx.fill();
+    if (stroke) ctx.stroke();
+  }
+
+  function drawPauseMenu() {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(0, 0, W, H - GROUND_H);
+
+    const pw = 260, ph = 220, px = (W - pw) / 2, py = 180;
+    ctx.fillStyle = '#f7f1d0';
+    roundRect(px, py, pw, ph, 14, true, false);
+    ctx.strokeStyle = '#8b6b2f';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#5a3b00';
+    ctx.font = 'bold 32px Arial';
+    ctx.fillText('ПАУЗА', W / 2, py + 45);
+
+    drawButton(75, 290, 210, 48, 'ПРОДОЛЖИТЬ', '#7ed957', '#1f4d12');
+    drawButton(75, 350, 210, 48, 'В ГЛАВНОЕ МЕНЮ', '#ffd166', '#6a4300');
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+
+    if (state === 'splash') { drawSplash(); return; }
+    if (state === 'menu') { drawMenu(); return; }
+    if (state === 'skins') { drawSkins(); return; }
+    if (state === 'settings') { drawSettings(); return; }
+
+    drawBackground();
+    for (const p of pipes) drawPipe(p);
+    if (bossActive) { drawBoss(); drawBossProjectiles(); }
+    drawGround();
+    drawBird();
+    drawHUD();
+
+    if (state === 'playing' && paused) drawPauseMenu();
+    if (state === 'over') drawOver();
+
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${Math.max(0, flash) / 10})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  let last = 0;
+  function loop(ts) {
+    if (!last) last = ts;
+    let dt = (ts - last) / 16.6667;
+    last = ts;
+    if (dt > 2) dt = 2;
+    if (dt < 0) dt = 0;
+    if (adminOverlay.style.display !== 'flex' && !(state === 'playing' && paused)) update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // Init
+  ensureUnlocks();
+  applyDifficulty('normal');
+  // keep saved best/maxLevel but reset runtime config to normal (admin can change)
+  best = save.best || 0;
+  resetRun();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

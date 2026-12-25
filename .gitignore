@@ -1,0 +1,10 @@
+# Build outputs
+android/build/
+*.idsig
+*.keystore
+
+# Local binaries
+*.apk
+
+# Java class files
+*.class
